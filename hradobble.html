@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+    <meta charset="UTF-8">
+    <title>Dobble Matematická Hra</title>
+    <style>
+        body { font-family: sans-serif; background: #f0f0f0; display: flex; flex-direction: column; align-items: center; margin: 0; overflow: hidden; }
+        #header { width: 100%; display: flex; justify-content: space-around; padding: 20px; background: #333; color: white; }
+        .player-info { padding: 15px; border-radius: 10px; text-align: center; width: 200px; transition: 0.3s; border: 4px solid transparent; }
+        .active { border-color: #4CAF50; background: #444; box-shadow: 0 0 20px #4CAF50; }
+        .timer { font-size: 24px; font-weight: bold; }
+        
+        #game-area { display: flex; gap: 40px; margin-top: 50px; align-items: center; justify-content: center; }
+        .card { width: 300px; height: 300px; background: white; border-radius: 50%; position: relative; box-shadow: 0 10px 20px rgba(0,0,0,0.2); border: 2px solid #ccc; overflow: hidden; }
+        
+        .symbol { position: absolute; cursor: pointer; transform: translate(-50%, -50%); transition: transform 0.2s; user-select: none; }
+        .symbol:hover { transform: translate(-50%, -50%) scale(1.2); }
+
+        #controls { margin-top: 40px; }
+        button { padding: 15px 40px; font-size: 18px; cursor: pointer; background: #2196F3; color: white; border: none; border-radius: 5px; }
+        button:hover { background: #1976D2; }
+        
+        #overlay { position: fixed; top:0; left:0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); color: white; display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 10; }
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+<div id="header">
+    <div id="p1-area" class="player-info">
+        <div>Hráč 1</div>
+        <div id="p1-timer" class="timer">0.00s</div>
+    </div>
+    <div id="p2-area" class="player-info">
+        <div>Hráč 2</div>
+        <div id="p2-timer" class="timer">0.00s</div>
+    </div>
+</div>
+
+<div id="game-area" class="hidden">
+    <div id="card1" class="card"></div>
+    <div id="card2" class="card"></div>
+</div>
+
+<div id="controls">
+    <button id="start-btn">SPUSTIT</button>
+    <button id="reset-btn" class="hidden">NOVÁ HRA</button>
+</div>
+
+<div id="overlay" class="hidden">
+    <h1 id="winner-text"></h1>
+    <button onclick="location.reload()">HRÁT ZNOVU</button>
+</div>
+
+<script>
+    const n = 7; // Řád fanovy roviny (pro 8 symbolů na kartě musí být n=7)
+    let cards = [];
+    let symbols = Array.from({length: 57}, (_, i) => i + 1);
+    
+    // Generování karet pomocí algoritmu projektivní roviny
+    function generateCards() {
+        cards = [];
+        // 1. Bod v nekonečnu
+        let firstCard = [];
+        for (let i = 0; i <= n; i++) firstCard.push(i + 1);
+        cards.push(firstCard);
+
+        // 2. n*n karet
+        for (let j = 0; j < n; j++) {
+            for (let k = 0; k < n; k++) {
+                let card = [j + 1];
+                for (let l = 0; l < n; l++) {
+                    card.push(n + 2 + l * n + (j * l + k) % n);
+                }
+                cards.push(card);
+            }
+        }
+        // 3. n karet "směrových"
+        for (let j = 0; j < n; j++) {
+            let card = [0 + 1];
+            for (let k = 0; k < n; k++) {
+                card.push(n + 2 + j + k * n);
+            }
+            cards.push(card);
+        }
+        // Omezíme na 55 karet dle zadání (výpočet dává až 57)
+        cards = cards.slice(0, 55);
+    }
+
+    let currentPlayer = 1;
+    let round = 1;
+    let timers = [0, 0];
+    let interval;
+    let startTime;
+    const maxRounds = 8;
+
+    const startBtn = document.getElementById('start-btn');
+    const resetBtn = document.getElementById('reset-btn');
+    const gameArea = document.getElementById('game-area');
+    const p1Area = document.getElementById('p1-area');
+    const p2Area = document.getElementById('p2-area');
+    const overlay = document.getElementById('overlay');
+
+    startBtn.onclick = startGame;
+    resetBtn.onclick = () => location.reload();
+
+    function startGame() {
+        generateCards();
+        startBtn.classList.add('hidden');
+        resetBtn.classList.remove('hidden');
+        gameArea.classList.remove('hidden');
+        nextTurn();
+    }
+
+    function nextTurn() {
+        if (round > maxRounds * 2) {
+            endGame();
+            return;
+        }
+
+        updateUI();
+        renderCards();
+        startTimer();
+    }
+
+    function renderCards() {
+        const c1Div = document.getElementById('card1');
+        const c2Div = document.getElementById('card2');
+        c1Div.innerHTML = '';
+        c2Div.innerHTML = '';
+
+        // Náhodný výběr dvou karet
+        let idx1 = Math.floor(Math.random() * cards.length);
+        let idx2 = Math.floor(Math.random() * cards.length);
+        while(idx1 === idx2) idx2 = Math.floor(Math.random() * cards.length);
+
+        const card1Data = cards[idx1];
+        const card2Data = cards[idx2];
+        const commonSymbol = card1Data.find(s => card2Data.includes(s));
+
+        [c1Div, c2Div].forEach((div, i) => {
+            const currentData = i === 0 ? card1Data : card2Data;
+            currentData.forEach((sym, index) => {
+                const span = document.createElement('div');
+                span.className = 'symbol';
+                span.innerText = getEmoji(sym);
+                span.style.fontSize = (Math.random() * 20 + 30) + 'px';
+                
+                // Rozmístění do kruhu (Fanova rovina / Dobble styl)
+                const angle = (index / 8) * Math.PI * 2;
+                const dist = 90;
+                span.style.left = (150 + Math.cos(angle) * dist) + 'px';
+                span.style.top = (150 + Math.sin(angle) * dist) + 'px';
+                
+                span.onclick = () => {
+                    if (sym === commonSymbol) {
+                        stopTimer();
+                        currentPlayer = currentPlayer === 1 ? 2 : 1;
+                        round++;
+                        nextTurn();
+                    }
+                };
+                div.appendChild(span);
+            });
+        });
+    }
+
+    function getEmoji(num) {
+        const emojis = ["🍎","🐶","🚗","☀️","🌙","⭐","🍀","🔥","🎈","🎁","🍕","🍦","⚽","🎸","🚀","🛸","💎","🌈","🍄","🦁","🐙","🦋","🐝","🦉","🌵","⚓","⚔️","🛡️","🔑","🔔","🎲","🎨","🎭","🎷","🚲","🚁","🚜","🐘","🦒","🐧","🍉","🌽","🥨","🍩","🧪","🧬","🔋","📡","⏰","💡","🧲","🏹","🧸","🪁","🧬","🩹","🧪"];
+        return emojis[num - 1] || num;
+    }
+
+    function startTimer() {
+        startTime = Date.now();
+        interval = setInterval(() => {
+            let elapsed = (Date.now() - startTime) / 1000;
+            let displayTime = (timers[currentPlayer-1] + elapsed).toFixed(2);
+            document.getElementById(`p${currentPlayer}-timer`).innerText = displayTime + 's';
+        }, 50);
+    }
+
+    function stopTimer() {
+        clearInterval(interval);
+        timers[currentPlayer-1] += (Date.now() - startTime) / 1000;
+    }
+
+    function updateUI() {
+        p1Area.classList.toggle('active', currentPlayer === 1);
+        p2Area.classList.toggle('active', currentPlayer === 2);
+    }
+
+    function endGame() {
+        overlay.classList.remove('hidden');
+        const winner = timers[0] < timers[1] ? "Hráč 1" : "Hráč 2";
+        document.getElementById('winner-text').innerText = 
+            `Konec! Vítěz: ${winner}\n(H1: ${timers[0].toFixed(2)}s, H2: ${timers[1].toFixed(2)}s)`;
+    }
+</script>
+
+</body>
+</html>
